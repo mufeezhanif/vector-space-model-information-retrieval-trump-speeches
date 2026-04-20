@@ -1,11 +1,22 @@
 from typing import List, Set
-from nltk.stem import PorterStemmer
 
-_porter = PorterStemmer()
+import nltk
+nltk.download('wordnet', quiet=True)
+nltk.download('omw-1.4', quiet=True)
+
+from nltk.stem import WordNetLemmatizer
+
+_lemmatizer = WordNetLemmatizer()
 
 
-def porter_stem_word(word: str) -> str:
-    return _porter.stem(word)
+def lemmatize_word(word: str) -> str:
+    # try noun first, then verb, then adjective
+    lemma = _lemmatizer.lemmatize(word, pos='n')
+    if lemma == word:
+        lemma = _lemmatizer.lemmatize(word, pos='v')
+    if lemma == word:
+        lemma = _lemmatizer.lemmatize(word, pos='a')
+    return lemma
 
 
 def load_stopwords(path: str) -> Set[str]:
@@ -34,42 +45,14 @@ def tokenize(text:str)-> List[str]:
         
     return tokens
 
-def basic_stem_word(word: str)-> str:
-    if len(word)<=3:
-        return word
-    
-    rules = [
-        ("ingly", ""),
-        ("edly", ""),
-        ("ing", ""),
-        ("ed", ""),
-        ("ies", "y"),
-        ("sses", "ss"),
-        ("s", ""),
-        ("ly", ""),
-        ("ment", ""),
-    ]
-    
-    for suffix, replacement in rules:
-        if word.endswith(suffix)  and len(word) > len(suffix) +2:
-            return word[: -len(suffix)] + replacement
-        
-    return word
-
-def normalize_tokens(tokens: List[str], stopwords: Set[str], stem_mode: str = "porter")->List[str]:
+def normalize_tokens(tokens: List[str], stopwords: Set[str])->List[str]:
     cleaned = []
-    
-    if stem_mode == 'porter':
-        stem_fn = porter_stem_word
-    else:
-        stem_fn = basic_stem_word
-        
     for tok in tokens:
         if tok in stopwords:
             continue
-        cleaned.append(stem_fn(tok))
+        cleaned.append(lemmatize_word(tok))
     return cleaned
 
-def preprocess_text(text: str, stopwords: Set[str], stem_mode:str='porter') -> List[str]:
+def preprocess_text(text: str, stopwords: Set[str]) -> List[str]:
     tokens = tokenize(text)
-    return normalize_tokens(tokens, stopwords, stem_mode=stem_mode)
+    return normalize_tokens(tokens, stopwords)

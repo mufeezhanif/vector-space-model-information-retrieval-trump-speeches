@@ -1,28 +1,23 @@
-# Boolean IR System — Trump Speeches
+# VSM IR System — Trump Speeches
 
-Information Retrieval Assignment 1. Implements a Boolean retrieval system over 56 Trump speech documents.
+Information Retrieval Assignment 2. Implements a Vector Space Model (VSM) retrieval system over 56 Trump speech documents.
 
 ## Approach
 
-**Preprocessing:** Custom tokenizer (alphanumeric-only) → lowercase → stopword removal → NLTK PorterStemmer. Same pipeline applied to both documents and queries.
+**Preprocessing:** Custom tokenizer (alphanumeric-only) → lowercase → stopword removal → NLTK WordNetLemmatizer. Same pipeline applied to both documents and queries.
 
-**Inverted Index:** Maps each stemmed term to the set of document IDs containing it. Supports AND, OR, NOT queries including nested parentheses via shunting-yard postfix evaluation.
+**TF-IDF Index:** For each term in each document, computes tf*idf weight where tf is the raw term frequency and idf = log(N/df). The index is saved/loaded as JSON.
 
-**Positional Index:** Maps each stemmed term to its original token positions per document (stopwords skipped, positions kept from raw text). Used for proximity queries.
-
-**Proximity Queries:** Format `term1 term2 /k` — returns documents where the two terms appear with exactly **k words between them**.
+**Query Processing:** The query is represented as a tf-idf vector in the same space as the documents. Cosine similarity is computed between the query vector and every document vector. Results are ranked by similarity score and filtered by an alpha threshold (default 0.005).
 
 ## Structure
 
 ```
 src/
-  preprocessing.py   # tokenizer, stopword removal, stemming
+  preprocessing.py   # tokenizer, stopword removal, lemmatization
   io_utils.py        # document loader
-  index_inverted.py  # build/save/load inverted index
-  index_positional.py # build/save/load positional index
-  query_parser.py    # tokenize query, infix-to-postfix
-  retrieval_boolean.py # eval postfix with set operations
-  retrieval_proximity.py # proximity search
+  index_vsm.py       # build/save/load tf-idf index
+  retrieval_vsm.py   # query vectorization, cosine similarity, ranking
   evaluate.py        # batch test runner
 app.py               # Streamlit UI
 indexes/             # saved JSON index files

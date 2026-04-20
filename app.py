@@ -3,125 +3,77 @@ import time
 import streamlit as st
 
 from src.io_utils import load_documents
-from src.preprocessing import load_stopwords, preprocess_text, tokenize, basic_stem_word, porter_stem_word
-from src.index_inverted import build_inverted_index, save_inverted_index, load_inverted_index
-from src.index_positional import build_positional_index, save_positional_index, load_positional_index
-from src.query_parser import tokenize_boolean_query, infix_to_postfix
-from src.retrieval_boolean import get_postings, eval_postfix
-from src.retrieval_proximity import parse_proximity_query, proximity_search
+from src.preprocessing import load_stopwords, preprocess_text
+from src.index_vsm import build_vsm_index, save_vsm_index, load_vsm_index
+from src.retrieval_vsm import build_query_vector, rank_documents
 
 DATA_DIR = "data/Trump Speechs"
 STOPWORD_PATH = "data/Stopword-List.txt"
-INVERTED_PATH = "indexes/inverted_index.json"
-POSITIONAL_PATH = "indexes/positional_index.json"
-STEM_MODE = "porter"
+VSM_INDEX_PATH = "indexes/vsm_index.json"
 
 
-def normalize_query_term(term, stopwords, stem_mode):
-    toks = preprocess_text(term, stopwords, stem_mode=stem_mode)
-    return toks[0] if toks else ""
-
-
-def _get_stem_fn(stem_mode):
-    if stem_mode == 'porter':
-        return porter_stem_word
-    return basic_stem_word
-
-
-def build_and_save_indexes(stem_mode):
+def build_and_save_index():
     docs = load_documents(DATA_DIR)
     stopwords = load_stopwords(STOPWORD_PATH)
-    doc_tokens = {doc_id: preprocess_text(text, stopwords, stem_mode=stem_mode) for doc_id, text in docs.items()}
+    doc_tokens = {doc_id: preprocess_text(text, stopwords) for doc_id, text in docs.items()}
 
-    inverted = build_inverted_index(doc_tokens)
-    positional = build_positional_index(docs, stopwords, _get_stem_fn(stem_mode))
+    tf_idf, idf, df = build_vsm_index(doc_tokens, len(docs))
 
     os.makedirs("indexes", exist_ok=True)
-    save_inverted_index(inverted, INVERTED_PATH)
-    save_positional_index(positional, POSITIONAL_PATH)
+    save_vsm_index(tf_idf, idf, df, VSM_INDEX_PATH)
 
-    return inverted, positional, docs, stopwords
+    return tf_idf, idf, df, docs, stopwords
 
 
-def load_indexes():
-    inverted = load_inverted_index(INVERTED_PATH)
-    positional = load_positional_index(POSITIONAL_PATH)
+def load_index():
+    tf_idf, idf, df = load_vsm_index(VSM_INDEX_PATH)
     docs = load_documents(DATA_DIR)
     stopwords = load_stopwords(STOPWORD_PATH)
-    return inverted, positional, docs, stopwords
+    return tf_idf, idf, df, docs, stopwords
 
 
-def ensure_indexes(force_rebuild=False):
-    if force_rebuild or not os.path.exists(INVERTED_PATH) or not os.path.exists(POSITIONAL_PATH):
-        return build_and_save_indexes(STEM_MODE)
-    return load_indexes()
+def ensure_index(force_rebuild=False):
+    if force_rebuild or not os.path.exists(VSM_INDEX_PATH):
+        return build_and_save_index()
+    return load_index()
 
 
-def search_simple_boolean(query, inverted_index, all_docs, stopwords):
-    tokens = tokenize_boolean_query(query)
-    postfix = infix_to_postfix(tokens)
-    norm_fn = lambda t: normalize_query_term(t, stopwords, STEM_MODE)
-    return eval_postfix(postfix, inverted_index, all_docs, norm_fn), tokens, postfix
-
-
-def search_complex_boolean(query, inverted_index, all_docs, stopwords):
-    tokens = tokenize_boolean_query(query)
-    postfix = infix_to_postfix(tokens)
-    norm_fn = lambda t: normalize_query_term(t, stopwords, STEM_MODE)
-    return eval_postfix(postfix, inverted_index, all_docs, norm_fn), tokens, postfix
-
-
-def search_proximity(query, positional_index, stopwords):
-    t1_raw, t2_raw, k = parse_proximity_query(query)
-    t1 = normalize_query_term(t1_raw, stopwords, STEM_MODE)
-    t2 = normalize_query_term(t2_raw, stopwords, STEM_MODE)
-    results = proximity_search(t1, t2, k, positional_index)
-    return results, t1, t2, k
+def search_vsm(query_text, tf_idf, idf, stopwords, alpha):
+    query_vec = build_query_vector(query_text, stopwords, idf)
+    ranked = rank_documents(query_vec, tf_idf, alpha=alpha)
+    return ranked, query_vec
 
 
 def main():
-    st.set_page_config(page_title="Boolean IR System", layout="wide")
-    st.title("Boolean Information Retrieval on Trump Speeches")
+    st.set_page_config(page_title="VSM IR System", layout="wide")
+    st.title("Vector Space Model IR on Trump Speeches")
 
     # Sidebar
     with st.sidebar:
         st.header("Index Controls")
-        rebuild = st.button("Rebuild Indexes")
+        rebuild = st.button("Rebuild Index")
         st.markdown("---")
         st.markdown("### Preprocessing Pipeline")
         st.write("- Case Folding (lowercase)")
         st.write("- Stopword Removal")
-        st.write(f"- Stemming: `{STEM_MODE}`")
+        st.write("- Lemmatization (WordNet)")
         st.markdown("---")
-        st.markdown("### Query Format Examples")
-        st.code("Simple:  actions AND wanted", language=None)
-        st.code("Simple:  united OR plane", language=None)
-        st.code("Simple:  NOT hammer", language=None)
-        st.code("Complex: biggest AND ( near OR box )", language=None)
-        st.code("Complex: NOT ( united AND plane )", language=None)
-        st.code("Proximity: after years /1", language=None)
+        alpha = st.number_input("Alpha Threshold", min_value=0.0, max_value=1.0, value=0.005, step=0.001, format="%.4f")
+        st.markdown("---")
+        st.markdown("### Query Examples")
+        st.code("massive inflow of refugees", language=None)
+        st.code("pakistan afghanistan", language=None)
+        st.code("Hillary Clinton", language=None)
+        st.code("American Energy Revolution", language=None)
 
-    # Load or rebuild indexes
-    with st.spinner("Loading indexes..."):
-        inverted, positional, docs, stopwords = ensure_indexes(force_rebuild=rebuild)
-    all_docs = set(docs.keys())
+    # Load or rebuild index
+    with st.spinner("Loading index..."):
+        tf_idf, idf, df, docs, stopwords = ensure_index(force_rebuild=rebuild)
 
-    st.success(f"Indexes loaded: {len(inverted)} terms, {len(docs)} documents")
+    st.success(f"Index loaded: {len(idf)} terms, {len(docs)} documents")
 
     # Query input
-    col1, col2 = st.columns([1, 3])
-    with col1:
-        query_type = st.selectbox(
-            "Query Type",
-            ["Simple Boolean", "Complex Boolean", "Proximity"],
-        )
-    with col2:
-        defaults = {
-            "Simple Boolean": "actions AND wanted",
-            "Complex Boolean": "biggest AND ( near OR box )",
-            "Proximity": "after years /1",
-        }
-        query_text = st.text_input("Enter Query", value=defaults[query_type])
+    query_text = st.text_input("Enter Query", value="massive inflow of refugees")
 
     if st.button("Search", type="primary"):
         if not query_text.strip():
@@ -130,45 +82,36 @@ def main():
 
         t0 = time.perf_counter()
         try:
-            if query_type == "Simple Boolean":
-                results, tokens, postfix = search_simple_boolean(query_text, inverted, all_docs, stopwords)
-            elif query_type == "Complex Boolean":
-                results, tokens, postfix = search_complex_boolean(query_text, inverted, all_docs, stopwords)
-            else:
-                results, t1, t2, k = search_proximity(query_text, positional, stopwords)
-                tokens = [t1, t2, f"/{k}"]
-                postfix = None
-
+            ranked, query_vec = search_vsm(query_text, tf_idf, idf, stopwords, alpha)
             elapsed = (time.perf_counter() - t0) * 1000
 
             # Results header
-            st.subheader(f"Results — {len(results)} document(s) matched")
+            st.subheader(f"Results — {len(ranked)} document(s) above alpha={alpha}")
             st.caption(f"Execution time: {elapsed:.2f} ms")
 
-            # Explainability
+            # Query analysis
             with st.expander("Query Analysis", expanded=False):
-                st.write("**Parsed tokens:**", tokens)
-                if postfix:
-                    st.write("**Postfix expression:**", postfix)
-                if query_type == "Proximity":
-                    st.write(f"**Normalized terms:** `{t1}`, `{t2}` within **{k}** words")
+                terms = preprocess_text(query_text, stopwords)
+                st.write("**Preprocessed terms:**", terms)
+                st.write("**Query vector (non-zero terms):**")
+                for term, weight in sorted(query_vec.items(), key=lambda x: -x[1]):
+                    st.write(f"  `{term}`: {weight:.4f}")
 
-            # Display results
-            if results:
-                sorted_results = sorted(results, key=lambda x: int(x))
-                st.write("**Matched Document IDs:**", ", ".join(f"speech_{did}" for did in sorted_results))
+            # Display ranked results
+            if ranked:
+                doc_ids_str = ", ".join(f"speech_{did}" for did, _ in ranked)
+                st.write(f"**Matched Document IDs:** {doc_ids_str}")
+                st.write(f"**Count:** {len(ranked)}")
 
                 st.markdown("---")
-                for did in sorted_results:
-                    with st.expander(f"speech_{did}.txt"):
+                for rank, (did, score) in enumerate(ranked, 1):
+                    with st.expander(f"#{rank}  speech_{did}.txt  —  score: {score:.6f}"):
                         text = docs.get(did, "")
                         preview = text[:500] + ("..." if len(text) > 500 else "")
                         st.text(preview)
             else:
-                st.info("No documents matched the query.")
+                st.info("No documents matched the query above the alpha threshold.")
 
-        except ValueError as e:
-            st.error(f"Query error: {e}")
         except Exception as e:
             st.error(f"Unexpected error: {e}")
 
