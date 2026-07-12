@@ -45,3 +45,4 @@ python -m src.evaluate
 | NOT | `NOT hammer` |
 | Complex Boolean | `biggest AND ( near OR box )` |
 | Proximity | `after years /1` |
+
